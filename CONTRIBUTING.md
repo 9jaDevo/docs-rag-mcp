@@ -1,10 +1,3 @@
-# Changelog
-
-## Unreleased
-
-- A paragraph too long for one passage no longer gets a paragraph break in the middle of a sentence where it is cut (#122)
-
-## 0.28.0 - 2026-12-26
 # Contributing to docs-rag-mcp
 
 Thanks for your interest in docs-rag-mcp! Bug reports, ideas, documentation fixes and code are all welcome.

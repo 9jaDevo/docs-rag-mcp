@@ -107,6 +107,7 @@ public class TextChunkerTests
 
         Assert.Equal(chunker.Split(text), chunker.SplitRows(text, header));
     }
+
     [Fact]
     public void A_long_paragraph_gets_no_paragraph_break_where_it_was_cut()
     {

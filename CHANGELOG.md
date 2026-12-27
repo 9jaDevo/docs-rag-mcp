@@ -1,4 +1,7 @@
 # Changelog
+## Unreleased
+
+- A paragraph too long for one passage no longer gets a paragraph break in the middle of a sentence where it is cut. Passages already indexed change when their file does
 
 ## 0.28.0 - 2026-12-26
 
