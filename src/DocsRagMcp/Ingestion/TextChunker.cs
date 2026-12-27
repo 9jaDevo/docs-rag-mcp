@@ -42,21 +42,26 @@ public sealed partial class TextChunker
         var pieces = ParagraphBreak().Split(text)
             .Select(paragraph => paragraph.Trim())
             .Where(paragraph => paragraph.Length > 0)
-            .SelectMany(paragraph => paragraph.Length <= _maxChars ? [paragraph] : SplitAtWords(paragraph));
+            .SelectMany(paragraph => paragraph.Length <= _maxChars
+                ? [(Text: paragraph, IsContinuation: false)]
+                : SplitAtWords(paragraph));
 
         var chunks = new List<string>();
         var current = new StringBuilder();
 
-        foreach (var piece in pieces)
+        foreach (var (piece, isContinuation) in pieces)
         {
-            if (current.Length > 0 && current.Length + Separator.Length + piece.Length > _maxChars)
+            // Parts of one paragraph are joined by a space, different paragraphs by a blank line
+            var separator = isContinuation ? " " : Separator;
+
+            if (current.Length > 0 && current.Length + separator.Length + piece.Length > _maxChars)
             {
                 var chunk = current.ToString();
                 chunks.Add(chunk);
                 current.Clear();
 
                 var overlap = Tail(chunk);
-                if (overlap.Length > 0 && overlap.Length + Separator.Length + piece.Length <= _maxChars)
+                if (overlap.Length > 0 && overlap.Length + separator.Length + piece.Length <= _maxChars)
                 {
                     current.Append(overlap);
                 }
@@ -64,7 +69,7 @@ public sealed partial class TextChunker
 
             if (current.Length > 0)
             {
-                current.Append(Separator);
+                current.Append(separator);
             }
 
             current.Append(piece);
@@ -108,7 +113,7 @@ public sealed partial class TextChunker
             if (header.Length + 1 + row.Length > _maxChars)
             {
                 Flush();
-                chunks.AddRange(SplitAtWords(row));
+                chunks.AddRange(SplitAtWords(row).Select(piece => piece.Text));
                 continue;
             }
 
@@ -134,9 +139,10 @@ public sealed partial class TextChunker
         }
     }
 
-    private IEnumerable<string> SplitAtWords(string paragraph)
+    private IEnumerable<(string Text, bool IsContinuation)> SplitAtWords(string paragraph)
     {
         var start = 0;
+        var isContinuation = false;
         while (start < paragraph.Length)
         {
             var length = Math.Min(_maxChars, paragraph.Length - start);
@@ -153,7 +159,8 @@ public sealed partial class TextChunker
             var piece = paragraph.Substring(start, length).Trim();
             if (piece.Length > 0)
             {
-                yield return piece;
+                yield return (piece, isContinuation);
+                isContinuation = true;
             }
 
             start += length;

@@ -107,4 +107,26 @@ public class TextChunkerTests
 
         Assert.Equal(chunker.Split(text), chunker.SplitRows(text, header));
     }
+    [Fact]
+    public void A_long_paragraph_gets_no_paragraph_break_where_it_was_cut()
+    {
+        var words = Enumerable.Range(0, 30).Select(i => $"w{i:000}").ToArray();
+
+        var chunks = new TextChunker(100, 20).Split(string.Join(' ', words));
+
+        Assert.Equal(2, chunks.Count);
+        Assert.All(chunks, chunk => Assert.DoesNotContain("\n\n", chunk));
+        Assert.Equal(string.Join(' ', words[16..]), chunks[1]);
+    }
+
+    [Fact]
+    public void Short_paragraphs_keep_their_break_before_a_long_one()
+    {
+        var longParagraph = string.Join(' ', Enumerable.Range(0, 30).Select(i => $"w{i:000}"));
+        var text = $"First short paragraph.\n\nSecond short paragraph.\n\n{longParagraph}";
+
+        var chunks = new TextChunker(100, 20).Split(text);
+
+        Assert.Equal("First short paragraph.\n\nSecond short paragraph.", chunks[0]);
+    }
 }
