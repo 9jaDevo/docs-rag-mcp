@@ -1,10 +1,8 @@
 # Changelog
+
 ## Unreleased
 
 - A paragraph too long for one passage no longer gets a paragraph break in the middle of a sentence where it is cut. Passages already indexed change when their file does
-
-## Unreleased
-
 - Chunks of several small files are embedded in one request instead of one request per file, so a folder of many short pages is indexed with fewer requests
 
 ## 0.28.0 - 2026-12-26
