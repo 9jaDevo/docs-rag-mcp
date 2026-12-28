@@ -60,6 +60,7 @@ public static partial class DocumentReader
         // that starts with a new section after that section instead of the one before. 0.28.0 puts
         // blank lines between paragraphs and the spaces missing in tightly justified lines.
         [".pdf"] = 5,
+        [".tex"] = 2,
     };
 
     /// <summary>The version of the reader for this file's format, 1 unless it changed since.</summary>
@@ -324,6 +325,8 @@ public static partial class DocumentReader
     /// outside <c>\begin{document}</c>...<c>\end{document}</c> is ignored, and a document
     /// title names the text before the first heading. A file without
     /// <c>\begin{document}</c> (a chapter pulled in with <c>\input</c>) is read whole.
+    /// Citation and reference commands and layout-only lines are left out of passages;
+    /// formatting keeps its text and math keeps its source.
     /// </summary>
     public static IReadOnlyList<DocumentPart> SplitLatex(string latex)
     {
@@ -375,13 +378,193 @@ public static partial class DocumentReader
 
         void Flush()
         {
-            var text = current.ToString().Trim();
+            var text = CleanLatexPassage(current.ToString()).Trim();
             current.Clear();
             if (text.Length > 0 && hasBody)
             {
                 parts.Add(new DocumentPart(heading is null ? text : heading + "\n" + text, heading ?? documentTitle));
             }
         }
+    }
+
+    // Only known commands are changed. In particular, math keeps its source, including
+    // commands such as \label and \textbf that would otherwise be cleaned out of prose.
+    private static string CleanLatexPassage(string text)
+    {
+        var result = new StringBuilder(text.Length);
+        var formattingEnds = new Stack<int>();
+        string? mathEnd = null;
+
+        for (var i = 0; i < text.Length;)
+        {
+            if (formattingEnds.TryPeek(out var end) && i == end)
+            {
+                formattingEnds.Pop();
+                i++;
+                continue;
+            }
+
+            var limit = formattingEnds.TryPeek(out end) ? end : text.Length;
+            var rest = text.AsSpan(i, limit - i);
+            if (mathEnd is not null)
+            {
+                if (rest.StartsWith(mathEnd, StringComparison.Ordinal))
+                {
+                    result.Append(mathEnd);
+                    i += mathEnd.Length;
+                    mathEnd = null;
+                }
+                else
+                {
+                    // Skip escaped symbols as a pair, so \$ doesn't end inline math.
+                    var count = rest[0] == '\\' && rest.Length > 1 && !char.IsAsciiLetter(rest[1]) ? 2 : 1;
+                    result.Append(rest[..count]);
+                    i += count;
+                }
+
+                continue;
+            }
+
+            if (rest[0] == '$')
+            {
+                mathEnd = rest.StartsWith("$$", StringComparison.Ordinal) ? "$$" : "$";
+                result.Append(mathEnd);
+                i += mathEnd.Length;
+                continue;
+            }
+
+            if (rest[0] != '\\' || rest.Length == 1)
+            {
+                result.Append(rest[0]);
+                i++;
+                continue;
+            }
+
+            var commandLength = 1;
+            while (commandLength < rest.Length && char.IsAsciiLetter(rest[commandLength])) commandLength++;
+            if (commandLength == 1)
+            {
+                // A control symbol (including escaped backslashes) isn't a named command.
+                mathEnd = rest[1] switch { '(' => "\\)", '[' => "\\]", _ => null };
+                result.Append(rest[..2]);
+                i += 2;
+                continue;
+            }
+
+            var command = rest[1..commandLength];
+            var remove = command is "cite" or "citep" or "citet" or "ref" or "eqref" or "label" or "includegraphics";
+            var unwrap = command is "emph" or "textbf" or "textit" or "texttt" or "caption" or "footnote";
+            var layout = command is "begin" or "end" or "vspace";
+            var commandEnd = commandLength;
+            if ((remove || unwrap || layout) &&
+                TryLatexArgument(rest, commandLength, out var start, out var close))
+            {
+                commandEnd = close + 1;
+                if (command is "begin")
+                {
+                    var environment = rest[start..close];
+                    var name = environment.EndsWith("*", StringComparison.Ordinal) ? environment[..^1] : environment;
+                    if (name is "math" or "displaymath" or "equation" or "eqnarray" or "align" or "alignat" or
+                        "flalign" or "gather" or "multline" or "split" or "aligned" or "gathered" or "cases" or "array")
+                    {
+                        mathEnd = "\\end{" + environment.ToString() + "}";
+                        result.Append(rest[..commandEnd]);
+                        i += commandEnd;
+                        continue;
+                    }
+
+                    // A figure/table placement option belongs to its layout-only opening line.
+                    var afterGroup = rest[commandEnd..];
+                    while (!afterGroup.IsEmpty && afterGroup[0] is ' ' or '\t') afterGroup = afterGroup[1..];
+                    if (afterGroup.StartsWith("[", StringComparison.Ordinal))
+                    {
+                        var optionEnd = LatexOptionalEnd(afterGroup);
+                        if (optionEnd >= 0) commandEnd = rest.Length - afterGroup.Length + optionEnd + 1;
+                    }
+                }
+
+                if (remove || layout)
+                {
+                    if (TryDropLatexLine(text, i, i + commandEnd, limit, result, out var next))
+                    {
+                        i = next;
+                        continue;
+                    }
+
+                    if (remove)
+                    {
+                        while (result.Length > 0 && result[^1] is ' ' or '\t' or '~') result.Length--;
+                        i += commandEnd;
+                        continue;
+                    }
+                }
+
+                if (unwrap)
+                {
+                    // Enter the argument and process its commands as well. Remember the closing
+                    // brace rather than recursively cleaning nested formatting groups.
+                    formattingEnds.Push(i + close);
+                    i += start;
+                    continue;
+                }
+            }
+            else if (command is "centering" or "hline" or "toprule" or "midrule" or "bottomrule")
+            {
+                if (TryDropLatexLine(text, i, i + commandLength, limit, result, out var next))
+                {
+                    i = next;
+                    continue;
+                }
+            }
+
+            // Unknown commands and incomplete arguments remain text. Do not accidentally match
+            // a prefix such as \cite in \citeauthor or consume an unbalanced group.
+            result.Append(rest[..commandLength]);
+            i += commandLength;
+        }
+
+        return result.ToString();
+    }
+
+    // Read a required argument, skipping whitespace, a star and any optional arguments.
+    // start is just after the opening brace; close is the closing brace.
+    private static bool TryLatexArgument(ReadOnlySpan<char> text, int commandLength, out int start, out int close)
+    {
+        var rest = text[commandLength..].TrimStart();
+        if (rest.StartsWith("*", StringComparison.Ordinal)) rest = rest[1..].TrimStart();
+        while (rest.StartsWith("[", StringComparison.Ordinal))
+        {
+            var end = LatexOptionalEnd(rest);
+            if (end < 0) break;
+            rest = rest[(end + 1)..].TrimStart();
+        }
+
+        if (TryLatexGroupEnd(rest, out var groupEnd))
+        {
+            var offset = text.Length - rest.Length;
+            start = offset + 1;
+            close = offset + groupEnd;
+            return true;
+        }
+
+        start = close = 0;
+        return false;
+    }
+
+    // Remove the command's whole line only when it contains nothing else. Preserve
+    // existing paragraph breaks and avoid leaving an empty line for each dropped command.
+    private static bool TryDropLatexLine(string text, int start, int end, int limit, StringBuilder result, out int next)
+    {
+        next = end;
+        var lineStart = text.LastIndexOf('\n', start) + 1;
+        if (!text.AsSpan(lineStart, start - lineStart).Trim().IsEmpty) return false;
+
+        while (next < limit && text[next] is ' ' or '\t') next++;
+        if (next < limit && text[next] != '\n') return false;
+
+        while (result.Length > 0 && result[^1] is ' ' or '\t') result.Length--;
+        if (next < limit) next++;
+        return true;
     }
 
     /// <summary>Cuts a LaTeX comment: an unescaped <c>%</c> to the end of the line.</summary>
@@ -434,7 +617,7 @@ public static partial class DocumentReader
     }
 
     /// <summary>The index of the <c>]</c> closing a <c>[...]</c> at the start of the text, or -1.</summary>
-    private static int LatexOptionalEnd(string text)
+    private static int LatexOptionalEnd(ReadOnlySpan<char> text)
     {
         var braces = 0;
         for (var i = 1; i < text.Length; i++)
@@ -488,13 +671,25 @@ public static partial class DocumentReader
     /// </summary>
     private static bool TryLatexGroup(string text, out string content)
     {
+        if (TryLatexGroupEnd(text, out var end))
+        {
+            content = text[1..end];
+            return true;
+        }
+
         content = string.Empty;
+        return false;
+    }
+
+    private static bool TryLatexGroupEnd(ReadOnlySpan<char> text, out int end)
+    {
+        end = 0;
         if (text.Length == 0 || text[0] != '{') return false;
 
         var depth = 0;
         for (var i = 0; i < text.Length; i++)
         {
-            if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '{' or '}')
+            if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '{' or '}' or '\\')
             {
                 i++;
                 continue;
@@ -506,7 +701,7 @@ public static partial class DocumentReader
             }
             else if (text[i] == '}' && --depth == 0)
             {
-                content = text[1..i];
+                end = i;
                 return true;
             }
         }

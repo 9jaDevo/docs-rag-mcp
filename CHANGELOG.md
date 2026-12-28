@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- LaTeX passages leave out citation keys, references, image commands and layout-only lines, while keeping formatting text, captions, footnotes and math. Existing LaTeX files are read again on the next index or sync
+
 ## 0.29.2 - 2026-12-28
 
 - Hybrid search reads only the best keyword matches instead of sorting all of them: on 100,000 passages where most match the question, a search takes about 130 ms instead of 175 ms. Results are the same

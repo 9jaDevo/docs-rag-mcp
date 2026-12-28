@@ -294,6 +294,128 @@ public class DocumentReaderTests
         Assert.Equal("More\nSecond.", parts[1].Text);
     }
 
+    [Fact]
+    public void Latex_citations_references_and_images_are_removed_with_preceding_space()
+    {
+        var parts = DocumentReader.SplitLatex("""
+            We share weights, similar to \citep{press2016using}.
+            See Figure~\ref{fig:model-arch} and Equation \eqref{eq:loss}.
+            Compare \cite{one,two} and \citet[see][p. 3]{three}.
+            \label{sec:overview}
+            \includegraphics[scale={0.6}]{Figures/one}
+            Continue.
+            """);
+
+        Assert.Equal("""
+            We share weights, similar to.
+            See Figure and Equation.
+            Compare and.
+            Continue.
+            """, Assert.Single(parts).Text);
+    }
+
+    [Fact]
+    public void Latex_formatting_keeps_balanced_and_nested_text()
+    {
+        var parts = DocumentReader.SplitLatex("""
+            A \emph{bidirectional} model uses \textbf{a {b} c}.
+            \textit{nested \textbf{strong \texttt{code}}} with \footnote{details \cite{one}}.
+            \caption[Short]{Long \emph{caption} with \{escaped\} braces.}
+            """);
+
+        Assert.Equal("""
+            A bidirectional model uses a {b} c.
+            nested strong code with details.
+            Long caption with \{escaped\} braces.
+            """, Assert.Single(parts).Text);
+    }
+
+    [Fact]
+    public void Latex_layout_lines_disappear_but_environment_contents_stay()
+    {
+        var parts = DocumentReader.SplitLatex("""
+            \section{Architecture}
+            \begin{figure}[ht]
+              \centering
+              \includegraphics[scale=0.6]{Figures/ModalNet-21}
+              \caption{The Transformer - model architecture.}
+              \label{fig:model-arch}
+            \end{figure}
+            \begin{table}
+              \hline
+              \toprule
+            Row with & separators \\
+              \midrule
+              \bottomrule
+              \vspace{1em}
+            \end{table}
+            Inline \centering is not a layout-only line.
+            \section{Empty}
+            \begin{figure}
+            \label{fig:empty}
+            \end{figure}
+            """);
+
+        Assert.Equal("""
+            Architecture
+            The Transformer - model architecture.
+            Row with & separators \\
+            Inline \centering is not a layout-only line.
+            """, Assert.Single(parts).Text);
+    }
+
+    [Fact]
+    public void Latex_math_delimiters_and_equation_environments_keep_their_contents()
+    {
+        var parts = DocumentReader.SplitLatex("""
+            Before $\sqrt{d_k}+\textbf{x}+\ref{eq:y}$ after \emph{this}.
+            Price \$10. \(\textit{y}\) and \[\cite{a}+z\].
+            $$\textbf{x}$$
+            \begin{equation}
+              y=\sqrt{d_k}
+              \label{eq:y}
+            \end{equation}
+            \begin{align*}
+              x &= \texttt{z} \\
+              y &= 1
+            \end{align*}
+            Outside \ref{eq:y}.
+            """);
+
+        Assert.Equal("""
+            Before $\sqrt{d_k}+\textbf{x}+\ref{eq:y}$ after this.
+            Price \$10. \(\textit{y}\) and \[\cite{a}+z\].
+            $$\textbf{x}$$
+            \begin{equation}
+              y=\sqrt{d_k}
+              \label{eq:y}
+            \end{equation}
+            \begin{align*}
+              x &= \texttt{z} \\
+              y &= 1
+            \end{align*}
+            Outside.
+            """, Assert.Single(parts).Text);
+    }
+
+    [Fact]
+    public void Latex_multiline_groups_are_cleaned_without_losing_other_commands_or_bad_arguments()
+    {
+        var parts = DocumentReader.SplitLatex("""
+            A \textbf{multiline
+            \emph{argument}} and \citeauthor{known}.
+            Literal \\cite{keep} and \missing{value}.
+            \cite{unclosed
+            """);
+
+        Assert.Equal("""
+            A multiline
+            argument and \citeauthor{known}.
+            Literal \\cite{keep} and \missing{value}.
+            \cite{unclosed
+            """, Assert.Single(parts).Text);
+    }
+
     [Theory]
     [InlineData("src csharp", "example", "src")]
     [InlineData("example", "src", "example")]
@@ -552,7 +674,7 @@ public class DocumentReaderTests
 
         Assert.Equal(["Training the model", "Optimizer", "Schedule"], parts.Select(part => part.Location));
         Assert.Equal("Optimizer\nWe used the Adam optimizer.", parts[1].Text);
-        Assert.Equal("Schedule\n\\label{sec:schedule}\nWarmup first.", parts[2].Text);
+        Assert.Equal("Schedule\nWarmup first.", parts[2].Text);
     }
 
     [Fact]
