@@ -627,6 +627,60 @@ public class DocumentReaderTests
     }
 
     [Theory]
+    [InlineData(5, 5, false, false, true)]
+    [InlineData(5, 4, false, false, true)]
+    [InlineData(5, 2, false, false, false)]
+    [InlineData(3, 3, false, false, false)]
+    [InlineData(5, 5, true, false, false)]
+    [InlineData(5, 5, false, true, false)]
+    public void Pdf_running_headers_do_not_hide_top_of_page_sections(
+        int pageCount, int headerCount, bool differentHeights, bool bodyAboveHeading, bool expectNewSection)
+    {
+        using var folder = new TempFolder();
+        var path = folder.Combine("running-header.pdf");
+
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        for (var number = 1; number <= pageCount; number++)
+        {
+            var page = builder.AddPage(PageSize.A4);
+            // The header is always on page 3, but not necessarily on most other pages.
+            if (number == 3 || (number < 3 ? number : number - 1) < headerCount)
+            {
+                var y = 805d - (differentHeights ? number * 6 : number % 2);
+                page.AddText("Company handbook", 9, new PdfPoint(25, y), font);
+            }
+
+            if (number == 1 || number == 3)
+            {
+                page.AddText(number == 1 ? "Setup" : "Results", 14, new PdfPoint(25, bodyAboveHeading ? 600 : 700), font);
+            }
+
+            if (bodyAboveHeading)
+            {
+                // A repeated line in the body is not a running header.
+                page.AddText("Read this before continuing.", 12, new PdfPoint(25, 680), font);
+            }
+
+            page.AddText($"Body text on page {number}.", 12, new PdfPoint(25, 560), font);
+        }
+
+        builder.Bookmarks = new Bookmarks([
+            Bookmark("Setup", 1), Bookmark("Results", 3),
+        ]);
+        File.WriteAllBytes(path, builder.Build());
+
+        var parts = DocumentReader.Read(path);
+        Assert.Equal("Setup (page 2)", parts[1].Location);
+        Assert.Equal(expectNewSection ? "Results (page 3)" : "Setup (page 3)", parts[2].Location);
+        Assert.Contains("Company handbook", parts[2].Text);
+
+        DocumentBookmarkNode Bookmark(string title, int page) =>
+            new(title, 0, new ExplicitDestination(page, ExplicitDestinationType.XyzCoordinates,
+                new ExplicitDestinationCoordinates(25, bodyAboveHeading ? 616 : 716)), []);
+    }
+
+    [Theory]
     // TeX shrinks the spaces of a justified line to about 17% of the font size.
     [InlineData(0.17, "Where the projections are")]
     [InlineData(0.25, "Where the projections are")]
