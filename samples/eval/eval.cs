@@ -157,21 +157,45 @@ try
         // When reranking fails or times out, the server logs a warning and keeps the normal order,
         // which would make reranking look worse than it is.
         var rerankFailures = 0;
-        await using var client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+        var serverErrors = new Queue<string>();
+        McpClient connectedClient;
+        try
         {
-            Name = "docs-rag-mcp",
-            Command = "dotnet",
-            Arguments = ["run", "--no-build", "--project", project, "--", "--database", database, "--search-mode", searchMode],
-            // An empty value turns reranking off for the runs without it.
-            EnvironmentVariables = rerank ? null : new Dictionary<string, string?> { ["DOCSRAG_RERANK_ENDPOINT"] = string.Empty },
-            StandardErrorLines = line =>
+            connectedClient = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
             {
-                if (line.Contains("Reranking failed", StringComparison.Ordinal))
+                Name = "docs-rag-mcp",
+                Command = "dotnet",
+                Arguments = ["run", "--no-build", "--project", project, "--", "--database", database, "--search-mode", searchMode],
+                // An empty value turns reranking off for the runs without it.
+                EnvironmentVariables = rerank ? null : new Dictionary<string, string?> { ["DOCSRAG_RERANK_ENDPOINT"] = string.Empty },
+                StandardErrorLines = line =>
                 {
-                    Interlocked.Increment(ref rerankFailures);
-                }
-            },
-        }));
+                    // Keep a bounded tail, since the server may log throughout the evaluation.
+                    lock (serverErrors)
+                    {
+                        serverErrors.Enqueue(line);
+                        if (serverErrors.Count > 10) serverErrors.Dequeue();
+                    }
+
+                    if (line.Contains("Reranking failed", StringComparison.Ordinal))
+                    {
+                        Interlocked.Increment(ref rerankFailures);
+                    }
+                },
+            }));
+        }
+        catch (ClientTransportClosedException)
+        {
+            lock (serverErrors)
+            {
+                foreach (var line in serverErrors) Console.Error.WriteLine(line);
+            }
+
+            Console.Error.WriteLine("The server didn't start. Run `dotnet build` first, then run the evaluation again. If it is already built, check the server errors above.");
+            return 1;
+        }
+
+        await using var client = connectedClient;
 
         // The first run builds the index; the others find every file unchanged and reuse it.
         await CallAsync(client, "index_folder", new() { ["path"] = folder });
