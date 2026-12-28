@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- PDF pages starting a section beneath a repeated running header are named after that section, without removing the header text. Short PDFs and occasional headers are unchanged; previously indexed PDFs are read again after upgrading.
+
 ## 0.29.2 - 2026-12-28
 
 - Hybrid search reads only the best keyword matches instead of sorting all of them: on 100,000 passages where most match the question, a search takes about 130 ms instead of 175 ms. Results are the same
