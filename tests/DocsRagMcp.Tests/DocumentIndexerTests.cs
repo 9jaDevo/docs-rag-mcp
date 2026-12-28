@@ -151,11 +151,41 @@ public sealed class DocumentIndexerTests : IDisposable
         Assert.Equal((0, 0, 2), (again.Added, again.Updated, again.Unchanged));
     }
 
+    [Fact]
+    public async Task Older_latex_index_is_refreshed_with_clean_passages_once()
+    {
+        var path = _server.Docs.Write("paper.tex", """
+            \section{Architecture}
+            A \emph{small} model similar to \citep{internal-paper-key}.
+            Math $\sqrt{d_k}$.
+            """);
+        _server.Docs.Write("guide.md", "# Setup\nInstall the app.");
+        await _server.Indexer.IndexFolderAsync(_server.Docs.Path);
+
+        // Simulate a hash stored before the LaTeX reader changed.
+        SetStoredHash(path, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
+
+        var dryRun = await _server.Indexer.DryRunFolderAsync(_server.Docs.Path);
+        var countBefore = _server.Embeddings.Inputs.Count;
+        var report = await _server.Indexer.IndexFolderAsync(_server.Docs.Path);
+        var again = await _server.Indexer.IndexFolderAsync(_server.Docs.Path);
+
+        Assert.Equal((0, 1, 1), (dryRun.Added, dryRun.Updated, dryRun.Unchanged));
+        Assert.Equal((0, 1, 1), (report.Added, report.Updated, report.Unchanged));
+        Assert.Equal((0, 0, 2), (again.Added, again.Updated, again.Unchanged));
+        var input = Assert.Single(_server.Embeddings.Inputs.Skip(countBefore));
+        Assert.Contains("A small model similar to.", input);
+        Assert.Contains("Math $\\sqrt{d_k}$.", input);
+        Assert.DoesNotContain("internal-paper-key", input);
+    }
+
     [Theory]
     [InlineData("paper.pdf", 7)]
     [InlineData("PAPER.PDF", 7)]
     [InlineData("guide.md", 1)]
     [InlineData("notes.rtf", 1)]
+    [InlineData("paper.tex", 2)]
+    [InlineData("PAPER.TEX", 2)]
     public void Reader_versions_start_at_1(string file, int version) =>
         Assert.Equal(version, DocsRagMcp.Ingestion.DocumentReader.ReaderVersion(file));
 
