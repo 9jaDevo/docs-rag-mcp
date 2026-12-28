@@ -16,7 +16,11 @@ namespace DocsRagMcp.Ingestion;
 /// For a table read one row per line, its first line (the column names). It is repeated at
 /// the top of every chunk of the part, so rows far down a sheet keep their meaning.
 /// </param>
-public sealed record DocumentPart(string Text, string? Location, string? RepeatedHeader = null);
+/// <param name="EmbeddedLocation">
+/// The location embedded with the text, when it isn't <paramref name="Location"/>. A PDF page shows
+/// its section name but embeds only its page number.
+/// </param>
+public sealed record DocumentPart(string Text, string? Location, string? RepeatedHeader = null, string? EmbeddedLocation = null);
 
 /// <summary>Turns supported documents into text parts that keep track of where they came from.</summary>
 public static partial class DocumentReader
@@ -58,8 +62,12 @@ public static partial class DocumentReader
     {
         // 0.25.0 names PDF pages after their section, from the bookmarks. 0.27.0 names a page
         // that starts with a new section after that section instead of the one before. 0.28.0 puts
-        // blank lines between paragraphs and the spaces missing in tightly justified lines.
-        [".pdf"] = 5,
+        // blank lines between paragraphs and the spaces missing in tightly justified lines. 0.29.1
+        // keeps letter-spaced words with kerned pairs whole. 0.29.3 embeds a page's number without
+        // its section name. Repeated running headers no longer prevent a page being named after its
+        // section.
+        [".pdf"] = 7,
+        // 0.30.0 leaves citations, references and layout-only lines out of LaTeX passages.
         [".tex"] = 2,
     };
 
@@ -1198,13 +1206,109 @@ public static partial class DocumentReader
         }
     }
 
+    private sealed record PdfHeaderLine(int PageNumber, string Text, double Height, Word[] Words);
+
+    // Running headers sit in the upper margin, not in the repeated body of the text.
+    private const double PdfHeaderTopFraction = 0.15;
+    private const double PdfHeaderHeightTolerance = 2;
+
+    private static IEnumerable<PdfHeaderLine> PdfHeaderLines(Page page)
+    {
+        var words = page.GetWords()
+            .Where(word => page.Height - word.BoundingBox.Bottom <= page.Height * PdfHeaderTopFraction)
+            .OrderByDescending(word => word.BoundingBox.Bottom)
+            .ToArray();
+        for (var first = 0; first < words.Length;)
+        {
+            var bottom = words[first].BoundingBox.Bottom;
+            var last = first + 1;
+            while (last < words.Length && bottom - words[last].BoundingBox.Bottom <= PdfHeaderHeightTolerance)
+            {
+                last++;
+            }
+
+            var line = words[first..last].OrderBy(word => word.BoundingBox.Left).ToArray();
+            yield return new PdfHeaderLine(page.Number, string.Join(' ', line.Select(word => word.Text)),
+                page.Height - bottom, line);
+            first = last;
+        }
+    }
+
     /// <summary>
-    /// Whether the bookmark points to the top of its page, with no text above it, so the page
-    /// starts with that section instead of continuing the one before. Only bookmarks that point to
-    /// a height on the page can tell. A running header above the heading counts as text, so such
-    /// a page keeps the section carried forward.
+    /// Lines in the upper margin with the same text at approximately the same height on at least
+    /// 80% of the pages. Count distinct pages, and leave PDFs shorter than four pages alone.
     /// </summary>
-    private static bool StartsPage(DocumentBookmarkNode bookmark, Page page)
+    private static Dictionary<int, HashSet<(string Text, double Left, double Bottom)>> PdfRunningHeaders(PdfDocument document)
+    {
+        var result = new Dictionary<int, HashSet<(string Text, double Left, double Bottom)>>();
+        if (document.NumberOfPages < 4)
+        {
+            return result;
+        }
+
+        var minimum = (int)Math.Ceiling(document.NumberOfPages * 0.8);
+        foreach (var group in document.GetPages().SelectMany(PdfHeaderLines).GroupBy(line => line.Text))
+        {
+            var lines = group.OrderBy(line => line.Height).ToArray();
+            if (lines.Length < minimum)
+            {
+                continue;
+            }
+
+            // Keep a sliding height window, counting a page only once even if it has two copies.
+            var counts = new Dictionary<int, int>();
+            var left = 0;
+            var marked = -1;
+            for (var right = 0; right < lines.Length; right++)
+            {
+                var page = lines[right].PageNumber;
+                counts[page] = counts.GetValueOrDefault(page) + 1;
+                while (lines[right].Height - lines[left].Height > PdfHeaderHeightTolerance)
+                {
+                    var earlierPage = lines[left++].PageNumber;
+                    if (--counts[earlierPage] == 0)
+                    {
+                        counts.Remove(earlierPage);
+                    }
+                }
+
+                if (counts.Count < minimum)
+                {
+                    continue;
+                }
+
+                for (var i = Math.Max(left, marked + 1); i <= right; i++)
+                {
+                    var line = lines[i];
+                    if (!result.TryGetValue(line.PageNumber, out var words))
+                    {
+                        words = [];
+                        result.Add(line.PageNumber, words);
+                    }
+
+                    foreach (var word in line.Words)
+                    {
+                        words.Add(PdfHeaderWord(word));
+                    }
+                }
+
+                marked = right;
+            }
+        }
+
+        return result;
+    }
+
+    private static (string Text, double Left, double Bottom) PdfHeaderWord(Word word) =>
+        (word.Text, word.BoundingBox.Left, word.BoundingBox.Bottom);
+
+    /// <summary>
+    /// Whether the bookmark points to the top of its page, with no body text above it, so the page
+    /// starts with that section instead of continuing the one before. Only bookmarks that point to
+    /// a height on the page can tell. Repeated running headers don't count as body text.
+    /// </summary>
+    private static bool StartsPage(DocumentBookmarkNode bookmark, Page page,
+        HashSet<(string Text, double Left, double Bottom)>? headerWords)
     {
         var destination = bookmark.Destination;
         if (destination.Type is not (ExplicitDestinationType.XyzCoordinates
@@ -1216,7 +1320,8 @@ public static partial class DocumentReader
             return false;
         }
 
-        return !page.GetWords().Any(word => word.BoundingBox.Bottom > top);
+        return !page.GetWords().Any(word => word.BoundingBox.Bottom > top
+            && !(headerWords?.Contains(PdfHeaderWord(word)) ?? false));
     }
 
     /// <summary>The text with line breaks and runs of spaces turned into single spaces.</summary>
@@ -1228,6 +1333,7 @@ public static partial class DocumentReader
         using var document = PdfDocument.Open(path);
         var parts = new List<DocumentPart>();
         var sections = PdfSections(document);
+        var headers = sections.Length > 1 ? PdfRunningHeaders(document) : [];
         var next = 0;
         DocumentBookmarkNode? previous = null;
 
@@ -1242,15 +1348,19 @@ public static partial class DocumentReader
             }
 
             var firstOnPage = next < sections.Length && sections[next].PageNumber == page.Number ? sections[next] : null;
-            var section = firstOnPage is not null && (previous is null || StartsPage(firstOnPage, page))
+            var section = firstOnPage is not null && (previous is null || StartsPage(firstOnPage, page, headers.GetValueOrDefault(page.Number)))
                 ? firstOnPage
                 : previous;
+            // The section name is shown, but only the page number is embedded. Since 0.28.0 splits a
+            // page between paragraphs, embedding the name no longer ranks answers higher on the arXiv
+            // evaluation, and a name carried over from an earlier page can make an unrelated passage
+            // look closer to a question than it is.
             var location = section is null ? $"page {page.Number}" : $"{OneLine(section.Title)} (page {page.Number})";
 
             var text = PdfText.Read(page).Trim();
             if (text.Length > 0)
             {
-                parts.Add(new DocumentPart(text, location));
+                parts.Add(new DocumentPart(text, location, EmbeddedLocation: $"page {page.Number}"));
             }
         }
 

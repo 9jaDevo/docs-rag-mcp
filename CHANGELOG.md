@@ -2,7 +2,12 @@
 
 ## Unreleased
 
+- PDF pages starting a section beneath a repeated running header are named after that section, without removing the header text. Short PDFs and occasional headers are unchanged; previously indexed PDFs are read again after upgrading
 - LaTeX passages leave out citation keys, references, image commands and layout-only lines, while keeping formatting text, captions, footnotes and math. Existing LaTeX files are read again on the next index or sync
+
+## 0.29.3 - 2026-12-28
+
+- PDF passages keep their section name in results and citations, `Attention (page 4)`, but only the page number is embedded with them. Since 0.28.0 splits PDF pages between paragraphs, the embedded name no longer ranked answers higher on the arXiv evaluation, and a name carried over from an earlier page could make an unrelated passage look closer to a question. Keyword search still matches section names. PDFs that are already indexed are embedded again after upgrading
 
 ## 0.29.2 - 2026-12-28
 
