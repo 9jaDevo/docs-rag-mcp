@@ -152,8 +152,8 @@ public sealed class DocumentIndexerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("paper.pdf", 6)]
-    [InlineData("PAPER.PDF", 6)]
+    [InlineData("paper.pdf", 7)]
+    [InlineData("PAPER.PDF", 7)]
     [InlineData("guide.md", 1)]
     [InlineData("notes.rtf", 1)]
     public void Reader_versions_start_at_1(string file, int version) =>
