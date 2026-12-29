@@ -289,14 +289,7 @@ public sealed class DocsTools(
             }
         }
 
-        if (report.Failed.Count > 0)
-        {
-            text.Append(CultureInfo.InvariantCulture, $"\n{report.Failed.Count} files could not be read:");
-            foreach (var failure in report.Failed)
-            {
-                text.Append("\n- ").Append(failure);
-            }
-        }
+        AppendSkippedFiles(text, report.Failed, report.TooLarge);
 
         return text.ToString();
     }
@@ -307,14 +300,7 @@ public sealed class DocsTools(
             $"Indexed {report.Folder}: {report.Added} added, {report.Updated} updated, {report.Unchanged} unchanged, " +
             $"{report.Removed} removed ({report.Chunks} new chunks)."));
 
-        if (report.Failed.Count > 0)
-        {
-            text.Append(CultureInfo.InvariantCulture, $"\n{report.Failed.Count} files could not be read:");
-            foreach (var failure in report.Failed)
-            {
-                text.Append("\n- ").Append(failure);
-            }
-        }
+        AppendSkippedFiles(text, report.Failed, report.TooLarge);
 
         if (report.NoText.Count > 0)
         {
@@ -327,6 +313,36 @@ public sealed class DocsTools(
         }
 
         return text.ToString();
+    }
+
+    private static void AppendSkippedFiles(StringBuilder text, IReadOnlyList<string> failed, IReadOnlyList<string> tooLarge)
+    {
+        if (failed.Count > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n{failed.Count} files could not be read:");
+            foreach (var failure in failed)
+            {
+                text.Append("\n- ").Append(failure);
+            }
+        }
+
+        if (tooLarge.Count > 0)
+        {
+            var limit = FormatSize(DocumentIndexer.MaxFileBytes);
+            if (tooLarge.Count == 1)
+            {
+                text.Append($"\n1 file is larger than {limit} and was not indexed:");
+            }
+            else
+            {
+                text.Append(CultureInfo.InvariantCulture, $"\n{tooLarge.Count} files are larger than {limit} and were not indexed:");
+            }
+
+            foreach (var file in tooLarge)
+            {
+                text.Append("\n- ").Append(file);
+            }
+        }
     }
 
     public static string FormatHits(string query, IReadOnlyList<SearchHit> hits)

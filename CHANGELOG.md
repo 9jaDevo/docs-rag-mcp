@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `index_folder` and its dry run now list supported files skipped because they exceed the 25 MB limit (#151)
+
 ## 0.30.0 - 2026-12-28
 
 - PDF pages starting a section beneath a repeated running header are named after that section, without removing the header text. Short PDFs and occasional headers are unchanged; previously indexed PDFs are read again after upgrading (#137, by @9jaDevo)
