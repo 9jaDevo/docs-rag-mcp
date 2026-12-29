@@ -14,7 +14,10 @@ public sealed record IndexReport(
     int Removed,
     int Chunks,
     IReadOnlyList<string> Failed,
-    IReadOnlyList<string> NoText);
+    IReadOnlyList<string> NoText)
+{
+    public IReadOnlyList<string> TooLarge { get; init; } = [];
+}
 
 public sealed record RemoveReport(IReadOnlyList<string> Files, IReadOnlyList<string> Folders);
 
@@ -27,7 +30,10 @@ public sealed record DryRunReport(
     int Removed,
     long BytesToRead,
     IReadOnlyList<string> FilesToRead,
-    IReadOnlyList<string> Failed);
+    IReadOnlyList<string> Failed)
+{
+    public IReadOnlyList<string> TooLarge { get; init; } = [];
+}
 
 /// <summary>
 /// Keeps the index in sync with a folder: new and changed files are read, chunked and embedded,
@@ -89,9 +95,10 @@ public sealed class DocumentIndexer(
         long bytes = 0;
         var toRead = new List<string>();
         var failed = new List<string>();
+        var tooLarge = new List<string>();
         var found = new HashSet<string>(PathUtils.Comparer);
 
-        foreach (var file in EnumerateDocuments(root))
+        foreach (var file in EnumerateDocuments(root, tooLarge))
         {
             cancellationToken.ThrowIfCancellationRequested();
             found.Add(file);
@@ -119,7 +126,10 @@ public sealed class DocumentIndexer(
 
         var removed = (await store.ListSourcePathsAsync(cancellationToken))
             .Count(path => PathUtils.IsSameOrUnder(path, root) && !found.Contains(path));
-        return new DryRunReport(root, added, updated, unchanged, removed, bytes, toRead, failed);
+        return new DryRunReport(root, added, updated, unchanged, removed, bytes, toRead, failed)
+        {
+            TooLarge = tooLarge,
+        };
     }
 
     /// <summary>Removes a file, or a folder with every file inside it, from the index.</summary>
@@ -164,6 +174,7 @@ public sealed class DocumentIndexer(
             int added = 0, updated = 0, unchanged = 0, chunkCount = 0;
             var failed = new List<string>();
             var noText = new List<string>();
+            var tooLarge = new List<string>();
             var found = new HashSet<string>(PathUtils.Comparer);
 
             // Files wait here until every chunk has its vector, so chunks of several small files
@@ -226,7 +237,7 @@ public sealed class DocumentIndexer(
                 await StoreFinishedFilesAsync();
             }
 
-            foreach (var file in EnumerateDocuments(root))
+            foreach (var file in EnumerateDocuments(root, tooLarge))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 found.Add(file);
@@ -274,7 +285,10 @@ public sealed class DocumentIndexer(
                 SourcesChanged?.Invoke();
             }
 
-            return new IndexReport(root, added, updated, unchanged, deleted.Count, chunkCount, failed, noText);
+            return new IndexReport(root, added, updated, unchanged, deleted.Count, chunkCount, failed, noText)
+            {
+                TooLarge = tooLarge,
+            };
         }
         finally
         {
@@ -326,7 +340,7 @@ public sealed class DocumentIndexer(
             pieces.Select((piece, index) => new ChunkToStore(index, piece.Location, piece.Text, _vectors[index])).ToList();
     }
 
-    private static IEnumerable<string> EnumerateDocuments(string root)
+    private static IEnumerable<string> EnumerateDocuments(string root, List<string> tooLarge)
     {
         var pending = new Stack<string>();
         pending.Push(root);
@@ -345,7 +359,13 @@ public sealed class DocumentIndexer(
 
             foreach (var file in Directory.EnumerateFiles(folder, "*", ShallowEnumeration).Order(StringComparer.Ordinal))
             {
-                if (DocumentReader.IsSupported(file) && new FileInfo(file).Length <= MaxFileBytes)
+                if (!DocumentReader.IsSupported(file)) continue;
+
+                if (new FileInfo(file).Length > MaxFileBytes)
+                {
+                    tooLarge.Add(file);
+                }
+                else
                 {
                     yield return file;
                 }

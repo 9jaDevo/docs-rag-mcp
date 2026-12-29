@@ -34,6 +34,49 @@ public sealed class DocumentIndexerTests : IDisposable
     }
 
     [Fact]
+    public async Task Oversized_files_are_reported_without_reading_or_indexing_them()
+    {
+        var guide = _server.Docs.Write("guide.md", "# Setup\nInstall the app.");
+        var large = _server.Docs.Combine("manual.txt");
+        using (var file = File.Create(large))
+        {
+            file.SetLength(DocumentIndexer.MaxFileBytes + 1);
+        }
+
+        var dryRun = await _server.Indexer.DryRunFolderAsync(_server.Docs.Path);
+        var report = await _server.Indexer.IndexFolderAsync(_server.Docs.Path);
+
+        Assert.Equal([guide], dryRun.FilesToRead);
+        Assert.Equal(new FileInfo(guide).Length, dryRun.BytesToRead);
+        Assert.Equal([large], dryRun.TooLarge);
+        Assert.Equal([large], report.TooLarge);
+        Assert.Empty(report.Failed);
+        Assert.Equal(1, report.Added);
+        Assert.Equal([guide], await _server.Store.ListSourcePathsAsync());
+    }
+
+    [Fact]
+    public async Task A_file_that_grows_past_the_limit_is_both_removed_and_reported()
+    {
+        var path = _server.Docs.Write("notes.txt", "Small enough to index.");
+        await _server.Indexer.IndexFolderAsync(_server.Docs.Path);
+        using (var file = File.OpenWrite(path))
+        {
+            file.SetLength(DocumentIndexer.MaxFileBytes + 1);
+        }
+
+        var dryRun = await _server.Indexer.DryRunFolderAsync(_server.Docs.Path);
+        Assert.Equal(1, dryRun.Removed);
+        Assert.Equal([path], dryRun.TooLarge);
+        Assert.Equal([path], await _server.Store.ListSourcePathsAsync());
+
+        var report = await _server.Indexer.IndexFolderAsync(_server.Docs.Path);
+        Assert.Equal(1, report.Removed);
+        Assert.Equal([path], report.TooLarge);
+        Assert.Empty(await _server.Store.ListSourcePathsAsync());
+    }
+
+    [Fact]
     public async Task Unchanged_files_are_not_embedded_again()
     {
         _server.Docs.Write("guide.md", "# Setup\nInstall the app.");

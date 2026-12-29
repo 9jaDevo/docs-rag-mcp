@@ -1,3 +1,4 @@
+using DocsRagMcp.Indexing;
 using DocsRagMcp.Resources;
 using DocsRagMcp.Storage;
 using ModelContextProtocol;
@@ -198,6 +199,32 @@ public sealed class DocsToolsTests : IDisposable
         var result = await _server.Tools.IndexFolderAsync(_server.Docs.Path);
 
         Assert.Contains("1 added, 0 updated, 0 unchanged, 0 removed", result);
+        Assert.DoesNotContain("larger than", result);
+    }
+
+    [Fact]
+    public async Task Index_folder_and_dry_run_name_only_supported_files_over_the_size_limit()
+    {
+        var manual = _server.Docs.Combine("manual.pdf");
+        var notes = _server.Docs.Combine("notes.txt");
+        foreach (var path in new[] { manual, notes, _server.Docs.Combine("archive.zip") })
+        {
+            using var file = File.Create(path);
+            file.SetLength(DocumentIndexer.MaxFileBytes + 1);
+        }
+
+        var dryRun = await _server.Tools.IndexFolderAsync(_server.Docs.Path, dryRun: true);
+        var indexed = await _server.Tools.IndexFolderAsync(_server.Docs.Path);
+
+        var skipped = $"2 files are larger than 25 MB and were not indexed:\n- {manual}\n- {notes}";
+        Assert.Contains(skipped, dryRun);
+        Assert.Contains(skipped, indexed);
+        Assert.DoesNotContain("archive.zip", dryRun);
+        Assert.DoesNotContain("archive.zip", indexed);
+
+        File.Delete(notes);
+        var again = await _server.Tools.IndexFolderAsync(_server.Docs.Path);
+        Assert.Contains($"1 file is larger than 25 MB and was not indexed:\n- {manual}", again);
     }
 
     [Fact]
