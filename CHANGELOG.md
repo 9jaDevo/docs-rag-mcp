@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Markdown headings underlined with `=` or `-` now name their own sections, including in MDX and notebook Markdown cells. Existing files in these formats are read again after upgrading
+- The folder watcher now logs the names of files it skips because they exceed the size limit, including files that were removed from the index after growing too large
 
 ## 0.31.0 - 2026-12-29
 

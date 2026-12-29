@@ -1,5 +1,6 @@
 using DocsRagMcp.Ingestion;
 using DocsRagMcp.Storage;
+using DocsRagMcp.Tools;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -202,7 +203,20 @@ public sealed class FolderWatcher(
         try
         {
             var report = await indexer.SyncFolderAsync(folder, cancellationToken);
-            if (report is not null && report.Added + report.Updated + report.Removed + report.Failed.Count > 0)
+            if (report is not null && report.TooLarge.Count > 0)
+            {
+                logger.LogInformation(
+                    "Synced {Folder}: {Added} added, {Updated} updated, {Removed} removed, {Failed} could not be read, {TooLarge} larger than {Limit}: {TooLargeFiles}",
+                    folder,
+                    report.Added,
+                    report.Updated,
+                    report.Removed,
+                    report.Failed.Count,
+                    report.TooLarge.Count,
+                    DocsTools.FormatSize(DocumentIndexer.MaxFileBytes),
+                    string.Join(", ", report.TooLarge));
+            }
+            else if (report is not null && report.Added + report.Updated + report.Removed + report.Failed.Count > 0)
             {
                 logger.LogInformation(
                     "Synced {Folder}: {Added} added, {Updated} updated, {Removed} removed, {Failed} could not be read",
