@@ -74,6 +74,8 @@ public static partial class DocumentReader
         [".markdown"] = 2,
         [".mdx"] = 2,
         [".ipynb"] = 2,
+        // Preserve soft line breaks in PowerPoint paragraphs, including titles and speaker notes.
+        [".pptx"] = 2,
     };
 
     /// <summary>The version of the reader for this file's format, 1 unless it changed since.</summary>

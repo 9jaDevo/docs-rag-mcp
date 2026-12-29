@@ -232,6 +232,8 @@ public sealed class DocumentIndexerTests : IDisposable
     [InlineData("notes.rtf", 1)]
     [InlineData("paper.tex", 2)]
     [InlineData("PAPER.TEX", 2)]
+    [InlineData("deck.pptx", 2)]
+    [InlineData("DECK.PPTX", 2)]
     public void Reader_versions_start_at_1(string file, int version) =>
         Assert.Equal(version, DocsRagMcp.Ingestion.DocumentReader.ReaderVersion(file));
 
