@@ -71,11 +71,25 @@ public class DocumentReaderTests
     [InlineData("Title\n=-=\nMore.")]
     [InlineData("```markdown\nNot a heading\n=======\n```\nMore.")]
     [InlineData("~~~markdown\nNot a heading\n-------\n~~~\nMore.")]
+    [InlineData("Some text\ncontinues here\n---\nMore.")]
+    [InlineData("<div>\nHello\n</div>\n---\nMore.")]
+    [InlineData("- item one\n  continued\n---\nMore.")]
+    [InlineData("Term\n: definition\n---\nMore.")]
     public void Non_heading_underlines_are_kept(string markdown)
     {
         var part = Assert.Single(DocumentReader.SplitMarkdown("# Intro\n" + markdown));
         Assert.Equal("Intro", part.Location);
         Assert.Equal("# Intro\n" + markdown, part.Text);
+    }
+
+    [Fact]
+    public void Underlined_heading_can_follow_another_heading_directly()
+    {
+        var parts = DocumentReader.SplitMarkdown("# Intro\nInstall\n=======\nRun it.\n\nConfigure\n---------\nSet it.");
+        Assert.Equal(["Install", "Configure"], parts.Select(p => p.Location));
+
+        var directlyAfterUnderline = DocumentReader.SplitMarkdown("Intro\n=====\nInstall\n=======\nRun it.");
+        Assert.Equal("Install", Assert.Single(directlyAfterUnderline).Location);
     }
 
     [Fact]

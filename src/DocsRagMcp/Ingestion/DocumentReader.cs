@@ -222,6 +222,7 @@ public static partial class DocumentReader
         var start = FindFrontMatterEnd(lines, out var heading);
         string? fence = null;
         var setextHeading = false;
+        var underline = -1;
 
         for (var i = start; i < lines.Length; i++)
         {
@@ -246,7 +247,7 @@ public static partial class DocumentReader
                 Flush();
                 heading = title;
             }
-            else if (i + 1 < lines.Length && TryParseSetextHeading(line, lines[i + 1], out title))
+            else if (i + 1 < lines.Length && StartsParagraph(i) && TryParseSetextHeading(line, lines[i + 1], out title))
             {
                 // The title precedes its underline, so start the section before either line.
                 Flush();
@@ -254,6 +255,7 @@ public static partial class DocumentReader
                 setextHeading = true;
                 current.Append(line).Append('\n');
                 line = lines[++i];
+                underline = i;
             }
 
             current.Append(line).Append('\n');
@@ -261,6 +263,13 @@ public static partial class DocumentReader
 
         Flush();
         return parts;
+
+        // A title has to start its paragraph: a line under text, HTML or a list item is a thematic break or text.
+        bool StartsParagraph(int index) =>
+            index == start
+            || index - 1 == underline
+            || string.IsNullOrWhiteSpace(lines[index - 1])
+            || TryParseHeading(lines[index - 1].TrimStart(), out _);
 
         void Flush()
         {
