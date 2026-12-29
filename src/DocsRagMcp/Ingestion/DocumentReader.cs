@@ -69,6 +69,11 @@ public static partial class DocumentReader
         [".pdf"] = 7,
         // 0.30.0 leaves citations, references and layout-only lines out of LaTeX passages.
         [".tex"] = 2,
+        // Underlined Markdown headings now start a section, including in MDX and notebooks.
+        [".md"] = 2,
+        [".markdown"] = 2,
+        [".mdx"] = 2,
+        [".ipynb"] = 2,
     };
 
     /// <summary>The version of the reader for this file's format, 1 unless it changed since.</summary>
@@ -216,9 +221,11 @@ public static partial class DocumentReader
         var lines = markdown.ReplaceLineEndings("\n").Split('\n');
         var start = FindFrontMatterEnd(lines, out var heading);
         string? fence = null;
+        var setextHeading = false;
 
-        foreach (var line in lines.AsSpan(start))
+        for (var i = start; i < lines.Length; i++)
         {
+            var line = lines[i];
             var trimmed = line.TrimStart();
 
             if (fence is not null)
@@ -239,6 +246,15 @@ public static partial class DocumentReader
                 Flush();
                 heading = title;
             }
+            else if (i + 1 < lines.Length && TryParseSetextHeading(line, lines[i + 1], out title))
+            {
+                // The title precedes its underline, so start the section before either line.
+                Flush();
+                heading = title;
+                setextHeading = true;
+                current.Append(line).Append('\n');
+                line = lines[++i];
+            }
 
             current.Append(line).Append('\n');
         }
@@ -252,7 +268,11 @@ public static partial class DocumentReader
             current.Clear();
 
             // A heading directly followed by another heading carries no content of its own.
-            var isHeadingOnly = !text.Contains('\n') && TryParseHeading(text, out _);
+            var firstBreak = text.IndexOf('\n');
+            var isHeadingOnly = firstBreak < 0
+                ? TryParseHeading(text, out _)
+                : setextHeading && text.IndexOf('\n', firstBreak + 1) < 0;
+            setextHeading = false;
             if (text.Length > 0 && !isHeadingOnly)
             {
                 parts.Add(new DocumentPart(text, heading));
@@ -963,6 +983,38 @@ public static partial class DocumentReader
         // No closing line: this is not front matter.
         return 0;
     }
+
+    private static bool TryParseSetextHeading(string line, string underline, out string title)
+    {
+        title = string.Empty;
+        // A blank, indented code line, list item, block quote or thematic break is not a title.
+        // Fenced code and ATX headings are handled by SplitMarkdown before this look-ahead.
+        var text = line.TrimStart(' ');
+        if (line.Length - text.Length > 3 || text.Length == 0 || text.StartsWith('\t')
+            || string.IsNullOrWhiteSpace(text) || SetextNonTitle().IsMatch(text))
+        {
+            return false;
+        }
+
+        var marker = underline.TrimStart(' ');
+        if (underline.Length - marker.Length > 3)
+        {
+            return false;
+        }
+
+        marker = marker.TrimEnd();
+        if (marker.Length == 0 || marker[0] is not ('=' or '-')
+            || !marker.AsSpan().Trim(marker[0]).IsEmpty)
+        {
+            return false;
+        }
+
+        title = text.TrimEnd();
+        return true;
+    }
+
+    [GeneratedRegex(@"^(?:[-+*](?:[ \t]|$)|[0-9]{1,9}[.)](?:[ \t]|$)|>|(?:[-*_][ \t]*){3,}$|=+$)")]
+    private static partial Regex SetextNonTitle();
 
     private static bool TryParseHeading(string line, out string title)
     {

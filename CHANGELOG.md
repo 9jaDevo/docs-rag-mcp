@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Markdown headings underlined with `=` or `-` now name their own sections, including in MDX and notebook Markdown cells. Existing files in these formats are read again after upgrading
+
 ## 0.31.0 - 2026-12-29
 
 - `index_folder` and its dry run now name the supported files they skip because they are larger than 25 MB, including indexed files that grew past the limit and were removed (#151, by @Pybsama)
