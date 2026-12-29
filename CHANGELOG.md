@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The folder watcher now logs the names of files it skips because they exceed the size limit, including files that were removed from the index after growing too large
+
 ## 0.31.0 - 2026-12-29
 
 - `index_folder` and its dry run now name the supported files they skip because they are larger than 25 MB, including indexed files that grew past the limit and were removed (#151, by @Pybsama)

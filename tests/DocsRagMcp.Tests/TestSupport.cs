@@ -139,7 +139,7 @@ internal sealed class TestServer : IDisposable
             pathGuard,
             Options,
             NullLogger<DocumentIndexer>.Instance);
-        Watcher = new FolderWatcher(Indexer, Store, Options, NullLogger<FolderWatcher>.Instance)
+        Watcher = new FolderWatcher(Indexer, Store, Options, WatcherLogger)
         {
             Delay = TimeSpan.FromMilliseconds(200),
         };
@@ -162,6 +162,8 @@ internal sealed class TestServer : IDisposable
     public DocumentIndexer Indexer { get; }
 
     public FolderWatcher Watcher { get; }
+
+    public ListLogger<FolderWatcher> WatcherLogger { get; } = new();
 
     public DocsTools Tools { get; }
 

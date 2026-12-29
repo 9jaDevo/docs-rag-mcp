@@ -39,6 +39,37 @@ public sealed class FolderWatcherTests : IDisposable
             await _server.Store.GetContentHashAsync(guide) != guideHash);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Files_over_the_size_limit_are_named_in_the_watchers_log(bool alreadyIndexed)
+    {
+        var file = _server.Docs.Combine("large.md");
+        if (alreadyIndexed)
+        {
+            _server.Docs.Write("large.md", "# Setup\nInstall the app.");
+        }
+
+        await _server.Tools.IndexFolderAsync(_server.Docs.Path);
+        var before = _server.Embeddings.Calls;
+        using (var stream = File.Create(file))
+        {
+            stream.SetLength(DocumentIndexer.MaxFileBytes + 1);
+        }
+
+        var expected = $"{(alreadyIndexed ? 1 : 0)} removed, 0 could not be read, 1 larger than 25 MB: {PathUtils.Normalize(file)}";
+        await WaitUntilAsync(() =>
+        {
+            lock (_server.WatcherLogger.Entries)
+            {
+                return Task.FromResult(_server.WatcherLogger.Entries.Any(entry => entry.Message.Contains(expected)));
+            }
+        });
+
+        Assert.Empty(await _server.Store.ListSourcePathsAsync());
+        Assert.Equal(before, _server.Embeddings.Calls);
+    }
+
     [Fact]
     public async Task Changes_made_while_the_server_was_stopped_are_indexed_when_it_starts()
     {
