@@ -35,6 +35,80 @@ public class DocumentReaderTests
     }
 
     [Fact]
+    public void Markdown_is_split_at_underlined_headings()
+    {
+        var parts = DocumentReader.SplitMarkdown(
+            "# Intro\nRead first.\n\nInstall\n=======\n\nRun dotnet tool install.\n\n  Configure\n   ---------  \n\nSet the folder.");
+
+        Assert.Collection(
+            parts,
+            part =>
+            {
+                Assert.Equal("Intro", part.Location);
+                Assert.Equal("# Intro\nRead first.", part.Text);
+            },
+            part =>
+            {
+                Assert.Equal("Install", part.Location);
+                Assert.Equal("Install\n=======\n\nRun dotnet tool install.", part.Text);
+            },
+            part =>
+            {
+                Assert.Equal("Configure", part.Location);
+                Assert.Equal("Configure\n   ---------  \n\nSet the folder.", part.Text);
+            });
+    }
+
+    [Theory]
+    [InlineData("Text.\n\n---\nMore.")]
+    [InlineData("- item\n---\nMore.")]
+    [InlineData("* item\n---\nMore.")]
+    [InlineData("+ item\n---\nMore.")]
+    [InlineData("1. item\n---\nMore.")]
+    [InlineData("> quote\n---\nMore.")]
+    [InlineData("Title\n    ---\nMore.")]
+    [InlineData("Title\n- - -\nMore.")]
+    [InlineData("Title\n=-=\nMore.")]
+    [InlineData("```markdown\nNot a heading\n=======\n```\nMore.")]
+    [InlineData("~~~markdown\nNot a heading\n-------\n~~~\nMore.")]
+    [InlineData("Some text\ncontinues here\n---\nMore.")]
+    [InlineData("<div>\nHello\n</div>\n---\nMore.")]
+    [InlineData("- item one\n  continued\n---\nMore.")]
+    [InlineData("Term\n: definition\n---\nMore.")]
+    public void Non_heading_underlines_are_kept(string markdown)
+    {
+        var part = Assert.Single(DocumentReader.SplitMarkdown("# Intro\n" + markdown));
+        Assert.Equal("Intro", part.Location);
+        Assert.Equal("# Intro\n" + markdown, part.Text);
+    }
+
+    [Fact]
+    public void Underlined_heading_can_follow_another_heading_directly()
+    {
+        var parts = DocumentReader.SplitMarkdown("# Intro\nInstall\n=======\nRun it.\n\nConfigure\n---------\nSet it.");
+        Assert.Equal(["Install", "Configure"], parts.Select(p => p.Location));
+
+        var directlyAfterUnderline = DocumentReader.SplitMarkdown("Intro\n=====\nInstall\n=======\nRun it.");
+        Assert.Equal("Install", Assert.Single(directlyAfterUnderline).Location);
+    }
+
+    [Fact]
+    public void Underlined_heading_without_text_of_its_own_is_skipped()
+    {
+        var part = Assert.Single(DocumentReader.SplitMarkdown("Guide\n====\n\nPart one\n--------\nSome text."));
+        Assert.Equal("Part one", part.Location);
+        Assert.Equal("Part one\n--------\nSome text.", part.Text);
+    }
+
+    [Fact]
+    public void Underlined_headings_do_not_include_front_matter()
+    {
+        var part = Assert.Single(DocumentReader.SplitMarkdown("---\ntitle: Guide\nlayout: blog\n---\nInstall\n=======\nRun the installer."));
+        Assert.Equal("Install", part.Location);
+        Assert.Equal("Install\n=======\nRun the installer.", part.Text);
+    }
+
+    [Fact]
     public void Hash_lines_inside_code_blocks_are_not_headings()
     {
         var part = Assert.Single(DocumentReader.SplitMarkdown("# Setup\n```bash\n# install dependencies\nnpm install\n```\nDone."));
