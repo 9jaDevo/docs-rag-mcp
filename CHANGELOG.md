@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- PowerPoint text keeps soft line breaks in titles, body text, tables and speaker notes, with one-line slide locations. Previously indexed presentations are read again after upgrading
+
 ## 0.31.1 - 2026-12-29
 
 - Markdown headings underlined with `=` or `-` now name their own sections, including in MDX and notebook Markdown cells. Existing files in these formats are read again after upgrading (#152, by @9jaDevo)

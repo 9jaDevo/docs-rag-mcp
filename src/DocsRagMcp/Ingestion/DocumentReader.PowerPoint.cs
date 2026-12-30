@@ -50,7 +50,7 @@ public static partial class DocumentReader
                 {
                     var text = ParagraphText(paragraph);
                     if (text.Length == 0) continue;
-                    if (isTitle) title ??= text;
+                    if (isTitle) title ??= text.Replace('\n', ' ');
                     paragraphs.Add(text);
                 }
             }
@@ -70,7 +70,9 @@ public static partial class DocumentReader
         return parts;
 
         string ParagraphText(XElement paragraph) =>
-            string.Concat(paragraph.Descendants(a + "t").Select(t => t.Value)).Trim();
+            string.Concat(paragraph.Elements().Select(child =>
+                child.Name == a + "br" ? "\n" :
+                child.Name == a + "r" || child.Name == a + "fld" ? child.Element(a + "t")?.Value : null)).Trim();
 
         IEnumerable<string> TableRows(XElement table)
         {
@@ -109,7 +111,7 @@ public static partial class DocumentReader
             return notes?.Descendants(p + "sp")
                 .Where(shape => shape.Descendants(p + "ph").Any(ph => (string?)ph.Attribute("type") == "body"))
                 .SelectMany(shape => shape.Descendants(a + "p"))
-                .Select(paragraph => string.Concat(paragraph.Descendants(a + "t").Select(t => t.Value)).Trim())
+                .Select(ParagraphText)
                 .Where(text => text.Length > 0) ?? [];
         }
     }
